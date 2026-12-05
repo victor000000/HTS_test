@@ -1,0 +1,18 @@
+# Keep the broker workspace private. Add reviewed project-owned paths individually.
+/*
+!/.gitignore
+!/README.md
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/ci.yml
+!/.github/workflows/release.yml
+!/.gitleaks.toml
+!/docs/
+/docs/*
+!/docs/local-sdk.md
+!/docs/delivery.md
+!/tools/
+/tools/*
+!/tools/verify.py

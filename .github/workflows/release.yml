@@ -1,0 +1,57 @@
+name: Deliver HTS documentation
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing protected lightweight tag on the selected main commit (docs-vX.Y.Z)
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: hts-documentation-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  deliver:
+    name: Publish reviewed documentation
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: docs-release
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the approved tag and create the source release
+        env:
+          DOCS_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ENABLED: ${{ vars.HTS_DOCS_RELEASE_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_ENABLED" != "true" ]]; then
+            echo 'Enable delivery in the protected docs-release environment first.' >&2
+            exit 1
+          fi
+          if [[ ! "$DOCS_TAG" =~ ^docs-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Expected a documentation version tag.' >&2
+            exit 1
+          fi
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$DOCS_TAG" \
+            --jq 'select(.object.type == "commit") | .object.sha')
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo 'The lightweight tag must identify the verified main commit.' >&2
+            exit 1
+          fi
+          gh release create "$DOCS_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --target "$GITHUB_SHA" --title "HTS documentation $DOCS_TAG" \
+            --notes "Reviewed HTS documentation at commit $GITHUB_SHA."
