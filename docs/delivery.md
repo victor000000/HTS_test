@@ -4,7 +4,7 @@
 
 Use a full checkout and the tool versions listed in the [project guide](../README.md). Run these commands from the root. The verifier reads Git’s index or object database, so unstaged edits and private working files cannot substitute for the staged or committed content.
 
-1. Compare the proposed paths with the individual exceptions in `.gitignore` and the file list in `tools/verify.py`. For a new owned file, review its provenance and add its exact path and required ancestors to both controls as appropriate.
+1. Compare the proposed paths with the individual exceptions in `.gitignore` and the file list in `tools/verify.py`. For a new owned file, review its provenance and add its exact path and required ancestors to both controls as appropriate. To rename or remove an owned file, move its old path from `FILES` to `RETIRED` in `tools/verify.py` so earlier commits still pass the history check, and drop its exception from `.gitignore`.
 2. Stage only the named reviewed files. Run the staged verifier before inspecting or sharing any candidate diff. Review the staged content locally after the scan passes.
 3. After committing, run the verifier on the exact outgoing commit. A change to a file, the index, or a commit message requires another check.
 

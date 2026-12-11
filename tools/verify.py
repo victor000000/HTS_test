@@ -19,7 +19,11 @@ FILES = {
     "docs/local-sdk.md",
     "tools/verify.py",
 }
-DIRECTORIES = {str(p) for name in FILES for p in Path(name).parents if p != Path(".")}
+# Paths that older commits may contain after a reviewed rename or deletion. A retired
+# path must not reappear in the candidate; its historical blobs are still scanned.
+RETIRED = set()
+HISTORICAL = FILES | RETIRED
+DIRECTORIES = {str(p) for name in HISTORICAL for p in Path(name).parents if p != Path(".")}
 LINK = re.compile(r"\[[^\]\n]*\]\(([^)\n]+)\)")
 
 
@@ -36,7 +40,7 @@ def git(*args):
     return proc.stdout
 
 
-def files_in(revision):
+def files_in(revision, allowed):
     if revision is None:
         listing = git("ls-files", "--stage", "-z")
     else:
@@ -55,7 +59,7 @@ def files_in(revision):
             mode, kind, oid = metadata.split()
             if kind == b"tree" and mode == b"040000" and name in DIRECTORIES:
                 continue
-        if name not in FILES or mode != b"100644":
+        if name not in allowed or mode != b"100644":
             raise ReviewError("A path or file mode is outside the publication allowlist.")
         files[name] = oid.decode("ascii")
     return files, listing.replace(b"\0", b"\n")
@@ -114,7 +118,7 @@ def verify(staged, revision, temp):
     objects.mkdir()
     seen = set()
     for index, rev in enumerate(revisions):
-        files, listing = files_in(rev)
+        files, listing = files_in(rev, FILES if index == 0 else HISTORICAL)
         if index == 0 and files.keys() != FILES:
             raise ReviewError("The candidate is missing a required publication file.")
         (objects / f"tree-{index}.txt").write_bytes(listing)
