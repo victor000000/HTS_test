@@ -19,7 +19,7 @@ gitleaks version
 python3 tools/verify.py --commit HEAD
 ```
 
-The verifier checks the publication allowlist, scans Git blobs and commit messages with redacted diagnostics, checks relative Markdown file links, parses shell examples and lints both workflows. Use `python3 tools/verify.py --staged` before committing. The native compile-and-link check is available separately to a licensed SDK holder. [Local SDK guide](docs/local-sdk.md)
+The verifier checks the publication allowlist, scans Git blobs and commit messages with redacted diagnostics, checks relative Markdown file links, parses shell examples and lints the workflows. Use `python3 tools/verify.py --staged` before committing. The native compile-and-link check is available separately to a licensed SDK holder. [Local SDK guide](docs/local-sdk.md)
 
 ## What goes into Git
 

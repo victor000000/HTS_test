@@ -1,6 +1,7 @@
 """Verify the Git index or the complete reachable HTS documentation publication."""
 
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -14,6 +15,7 @@ FILES = {
     ".gitleaks.toml",
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
+    ".github/workflows/trusted-scan.yml",
     "README.md",
     "docs/delivery.md",
     "docs/local-sdk.md",
@@ -25,6 +27,13 @@ RETIRED = set()
 HISTORICAL = FILES | RETIRED
 DIRECTORIES = {str(p) for name in HISTORICAL for p in Path(name).parents if p != Path(".")}
 LINK = re.compile(r"\[[^\]\n]*\]\(([^)\n]+)\)")
+CODE_SPAN = re.compile(r"(`+).+?\1")
+FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
+SHELLS = {"bash": "bash", "sh": "sh", "shell": "sh"}
+# Proves that Gitleaks reads the scan directory. Built in pieces so this source is not a finding.
+CANARY_NAME = "hts-scan-canary.txt"
+CANARY = "".join(["pass", "word", "=", "hts-canary-", "0000"]) + "\n"
+MAX_REPORTED = 20
 
 
 class ReviewError(Exception):
@@ -41,6 +50,7 @@ def git(*args):
 
 
 def files_in(revision, allowed):
+    """List blobs; allowed=None accepts every path for a scan-only review."""
     if revision is None:
         listing = git("ls-files", "--stage", "-z")
     else:
@@ -55,54 +65,109 @@ def files_in(revision, allowed):
             mode, oid, stage = metadata.split()
             if stage != b"0":
                 raise ReviewError("Resolve the index conflict before verification.")
+            kind = b"commit" if mode == b"160000" else b"blob"
         else:
             mode, kind, oid = metadata.split()
-            if kind == b"tree" and mode == b"040000" and name in DIRECTORIES:
+            if kind == b"tree" and mode == b"040000" and (allowed is None or name in DIRECTORIES):
                 continue
-        if name not in allowed or mode != b"100644":
+        if allowed is None:
+            if kind != b"blob":
+                continue
+        elif name not in allowed or mode != b"100644":
             raise ReviewError("A path or file mode is outside the publication allowlist.")
         files[name] = oid.decode("ascii")
     return files, listing.replace(b"\0", b"\n")
 
 
-def run_check(command, description, *, cwd, data=None):
-    proc = subprocess.run(
-        command, cwd=cwd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
+def run_check(command, description, *, cwd, data=None, show_output=False):
+    """Run a tool. Only checks that follow a passing secret scan may show tool output."""
+    try:
+        proc = subprocess.run(
+            command, cwd=cwd, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+    except FileNotFoundError:
+        raise ReviewError(f"{command[0]} is not installed or not on PATH.") from None
     if proc.returncode:
+        if show_output:
+            sys.stderr.write(proc.stdout.decode("utf-8", "replace"))
         raise ReviewError(f"{description} failed (exit {proc.returncode}).")
 
 
+def scan_secrets(temp, config, labels):
+    """Run Gitleaks and report rule, location and line of each finding, never its text."""
+    canary = temp / "scan" / "tree" / CANARY_NAME
+    canary.write_text(CANARY, encoding="utf-8")
+    report = temp / "gitleaks.json"
+    empty_ignore = temp / "empty-ignore"
+    empty_ignore.touch()
+    run_check(
+        ["gitleaks", "dir", "--redact=100", "--no-banner", "--no-color", "--exit-code", "0",
+         "--ignore-gitleaks-allow", "--gitleaks-ignore-path", str(empty_ignore),
+         "--report-format", "json", "--report-path", str(report),
+         "--config", str(config), str(temp / "scan")],
+        "Secret scan", cwd=temp,
+    )
+    try:
+        findings = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ReviewError("Gitleaks did not produce a readable report.") from None
+    finally:
+        canary.unlink()
+    real = [f for f in findings if Path(f["File"]).resolve() != canary]
+    if len(real) == len(findings):
+        raise ReviewError("Gitleaks did not detect the scan canary; the scan cannot be trusted.")
+    if real:
+        for finding in real[:MAX_REPORTED]:
+            where = labels.get(str(Path(finding["File"]).resolve()), "an unlabelled scan file")
+            print(f"  {finding['RuleID']}: {where}, line {finding['StartLine']}", file=sys.stderr)
+        if len(real) > MAX_REPORTED:
+            print(f"  ... and {len(real) - MAX_REPORTED} more", file=sys.stderr)
+        raise ReviewError(f"Secret scan reported {len(real)} redacted finding(s).")
+
+
+def link_path(target):
+    target = target.strip()
+    if target.startswith("<"):
+        end = target.find(">")
+        return target[1:end] if end > 0 else None
+    return target.split()[0]
+
+
 def check_markdown(snapshot, doc):
-    fence = None
+    name = doc.relative_to(snapshot)
+    fence = None  # (indent, marker character, marker length, language, first line)
     block = []
-    for line in doc.read_text(encoding="utf-8").splitlines():
-        if line.startswith("```"):
-            if fence is None:
-                fence = line[3:].strip()
-                block = []
-            elif line == "```":
-                if fence in ("bash", "sh"):
-                    run_check([fence, "-n"], f"Shell block in {doc.name}", cwd=snapshot,
-                              data=("\n".join(block) + "\n").encode())
+    for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+        match = FENCE.match(line)
+        if fence is None and match and not (match[2][0] == "`" and "`" in match[3]):
+            info = match[3].split()
+            fence = (len(match[1]), match[2][0], len(match[2]), info[0] if info else "", number)
+            block = []
+        elif fence is not None:
+            indent, char, length, language, start = fence
+            if (match and match[2][0] == char and len(match[2]) >= length
+                    and not match[3].strip()):
+                if language in SHELLS:
+                    run_check([SHELLS[language], "-n"], f"Shell block at {name}:{start}",
+                              cwd=snapshot, data=("\n".join(block) + "\n").encode(),
+                              show_output=True)
                 fence = None
             else:
-                raise ReviewError(f"Malformed fenced block in {doc.name}.")
-        elif fence is not None:
-            block.append(line)
+                stripped = len(line) - len(line.lstrip(" "))
+                block.append(line[min(indent, stripped):])
         else:
-            for target in LINK.findall(line):
-                url = urlsplit(target.strip("<>"))
+            for target in LINK.findall(CODE_SPAN.sub("", line)):
+                url = urlsplit(link_path(target) or "")
                 if url.scheme or url.netloc or not url.path:
                     continue
                 path = (doc.parent / unquote(url.path)).resolve()
                 if not path.is_relative_to(snapshot) or not path.is_file():
-                    raise ReviewError(f"Invalid local file link in {doc.name}.")
+                    raise ReviewError(f"Invalid local file link at {name}:{number}.")
     if fence is not None:
-        raise ReviewError(f"Unclosed fenced block in {doc.name}.")
+        raise ReviewError(f"Unclosed fenced block at {name}:{fence[4]}.")
 
 
-def verify(staged, revision, temp):
+def verify(staged, revision, temp, scan_only=False, gitleaks_config=None):
     if git("rev-parse", "--show-prefix").strip():
         raise ReviewError("Run the verifier from the project root.")
     revisions = [None]
@@ -117,41 +182,54 @@ def verify(staged, revision, temp):
     snapshot.mkdir(parents=True)
     objects.mkdir()
     seen = set()
+    blob_names = {}
+    labels = {}
     for index, rev in enumerate(revisions):
-        files, listing = files_in(rev, FILES if index == 0 else HISTORICAL)
-        if index == 0 and files.keys() != FILES:
+        where = "the index" if rev is None else f"commit {rev[:12]}"
+        allowed = None if scan_only else FILES if index == 0 else HISTORICAL
+        files, listing = files_in(rev, allowed)
+        if not scan_only and index == 0 and files.keys() != FILES:
             raise ReviewError("The candidate is missing a required publication file.")
-        (objects / f"tree-{index}.txt").write_bytes(listing)
+        listing_file = objects / f"tree-{index}.txt"
+        listing_file.write_bytes(listing)
+        labels[str(listing_file)] = f"path listing of {where}"
         if rev is not None:
-            (objects / f"commit-{rev}.txt").write_bytes(git("cat-file", "commit", rev))
+            record = objects / f"commit-{rev}.txt"
+            record.write_bytes(git("cat-file", "commit", rev))
+            labels[str(record)] = f"message or header of {where}"
         for name, oid in files.items():
+            blob_names.setdefault(oid, set()).add(name)
             if index > 0 and oid in seen:
                 continue
             data = git("cat-file", "blob", oid)
-            if b"\0" in data:
-                raise ReviewError("Binary content found at an allowlisted text path.")
-            data.decode("utf-8")
+            if not scan_only:
+                if b"\0" in data:
+                    raise ReviewError(f"Binary content found at {name} in {where}.")
+                data.decode("utf-8")
             (objects / f"blob-{oid}.txt").write_bytes(data)
             seen.add(oid)
             if index == 0:
                 path = snapshot / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
+                labels[str(path)] = f"{name} in {where}"
+    for oid, names in blob_names.items():
+        labels[str(objects / f"blob-{oid}.txt")] = (
+            f"blob {oid[:12]} ({', '.join(sorted(names))})")
 
-    empty_ignore = temp / "empty-ignore"
-    empty_ignore.touch()
-    run_check(
-        ["gitleaks", "dir", "--redact=100", "--no-banner", "--no-color",
-         "--ignore-gitleaks-allow", "--gitleaks-ignore-path", str(empty_ignore),
-         "--config", str(snapshot / ".gitleaks.toml"), str(snapshot.parent)],
-        "Redacted content and Git object scan", cwd=temp,
-    )
+    scan_secrets(temp, gitleaks_config or snapshot / ".gitleaks.toml", labels)
+    objects_checked = 0 if staged else len(revisions)
+    if scan_only:
+        print(f"Scanned {len(seen)} blobs and {objects_checked} commit objects. No findings.")
+        return
     for doc in sorted(snapshot.rglob("*.md")):
         check_markdown(snapshot, doc)
     workflows = sorted((snapshot / ".github/workflows").glob("*.yml"))
-    run_check(["actionlint", *map(str, workflows)], "Workflow lint", cwd=snapshot)
+    # External linters are disabled so local and hosted runs give the same result.
+    run_check(["actionlint", "-shellcheck=", "-pyflakes=", *map(str, workflows)],
+              "Workflow lint", cwd=snapshot, show_output=True)
     print(f"Verified {len(FILES)} paths, {len(seen)} blobs and "
-          f"{0 if staged else len(revisions)} commit objects. Documentation and workflows passed.")
+          f"{objects_checked} commit objects. Documentation and workflows passed.")
 
 
 def main():
@@ -159,10 +237,15 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--commit", default="HEAD", help="commit to review (default HEAD)")
     mode.add_argument("--staged", action="store_true", help="review the exact index")
+    parser.add_argument("--scan-only", action="store_true",
+                        help="only run the secret scan, over every reachable path")
+    parser.add_argument("--gitleaks-config", type=Path, metavar="PATH",
+                        help="trusted Gitleaks policy (default: the candidate's .gitleaks.toml)")
     args = parser.parse_args()
+    config = args.gitleaks_config.resolve() if args.gitleaks_config else None
     try:
         with tempfile.TemporaryDirectory(prefix="hts-doc-check-") as directory:
-            verify(args.staged, args.commit, Path(directory).resolve())
+            verify(args.staged, args.commit, Path(directory).resolve(), args.scan_only, config)
     except ReviewError as error:
         print(str(error), file=sys.stderr)
         return 1

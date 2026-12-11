@@ -20,17 +20,19 @@ python3 tools/verify.py --commit "$candidate"
 git show --no-patch --format=%H "$candidate"
 ```
 
-The commit check walks every reachable commit, including merged history. Each historical path and mode must fit the allowlist. The scan covers the exact candidate tree, the distinct reachable blobs, tree path listings, and raw commit records including log messages. The Gitleaks policy extends the default rules with HTS login fields, client identifiers and concrete front addresses. Markdown checks resolve relative file links against the selected tree and syntax-check Bash and shell blocks offline. Actionlint validates both workflows. Investigate a failed scan locally using redacted diagnostics.
+The commit check walks every reachable commit, including merged history. Each historical path and mode must fit the allowlist. The scan covers the exact candidate tree, the distinct reachable blobs, tree path listings, and raw commit records including log messages. The Gitleaks policy extends the default rules with HTS login fields, client identifiers and concrete front addresses. A canary file confirms that Gitleaks read the scan directory. A failed scan lists each finding’s rule, location (path, blob, commit message or path listing) and line, never the matched text. Markdown checks resolve relative file links against the selected tree and syntax-check Bash and shell blocks, including indented and tilde fences, offline. Actionlint validates the workflows with its external shellcheck and pyflakes integrations disabled, so local and hosted runs agree. Checks after the secret scan show their tool output.
 
 ## Continuous integration
 
 Pull requests and pushes to `main` run the **Verify publication** job on a GitHub-hosted Linux runner with read-only contents access. The checkout action is pinned to a commit and discards checkout credentials after fetching history. CI retrieves fixed versions of actionlint and Gitleaks and verifies the extracted executable digests before use. Local checks use preinstalled tools and run offline.
 
+A pull request could change the verifier or `.gitleaks.toml` that checks it. The **Trusted secret scan** job therefore runs from the base branch through `pull_request_target`: it checks out the pull request’s merge commit as data and scans every reachable object with the base branch’s verifier in `--scan-only` mode and the base branch’s Gitleaks policy. It runs no code from the pull request, receives no secrets and has read-only contents access. Changes to the allowlist, the workflows and the verifier still require human review. The job takes effect once this workflow is on `main`.
+
 The hosted job verifies the publishable documentation and its instructions. Native compilation uses the licensed SDK on the operator’s machine. [Offline native check](local-sdk.md)
 
 ## Enable delivery in the destination repository
 
-Once the owner selects a repository, protect `main` with reviewed changes and require **Verify publication**. Protect `docs-v*` tags against updates and deletion, and restrict creation to release maintainers. Configure the `docs-release` environment with required reviewers, prevention of self-review where supported, and deployments restricted to `main`. In that environment set `HTS_DOCS_RELEASE_ENABLED` to `true` after the protections are in place. An unset value keeps delivery disabled.
+Once the owner selects a repository, protect `main` with reviewed changes and require **Verify publication** and **Trusted secret scan**. Require code-owner or maintainer review for `.github/workflows/`, `.gitleaks.toml`, `.gitignore` and `tools/verify.py`. Protect `docs-v*` tags against updates and deletion, and restrict creation to release maintainers. Configure the `docs-release` environment with required reviewers, prevention of self-review where supported, and deployments restricted to `main`. In that environment set `HTS_DOCS_RELEASE_ENABLED` to `true` after the protections are in place. An unset value keeps delivery disabled.
 
 ## Deliver an approved revision
 
