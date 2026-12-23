@@ -2,7 +2,7 @@ name: HTS documentation CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
   workflow_call:
 
@@ -43,6 +43,9 @@ jobs:
             https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz \
             8b6fd684fcd5b4ebe39b68abb072ce59e1063ce7ed4abd556157697845f1f088
           printf '%s\n' "$bin" >> "$GITHUB_PATH"
+
+      - name: Test the publication verifier offline
+        run: python3 tools/test_verify.py -v
 
       - name: Verify the exact Git publication
         run: python3 tools/verify.py --commit "$GITHUB_SHA"

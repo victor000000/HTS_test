@@ -24,15 +24,15 @@ The commit check walks every reachable commit, including merged history. Each hi
 
 ## Continuous integration
 
-Pull requests and pushes to `main` run the **Verify publication** job on a GitHub-hosted Linux runner with read-only contents access. The checkout action is pinned to a commit and discards checkout credentials after fetching history. CI retrieves fixed versions of actionlint and Gitleaks and verifies the extracted executable digests before use. Local checks use preinstalled tools and run offline.
+Pull requests and pushes to any branch run the **Verify publication** job on a GitHub-hosted Linux runner with read-only contents access. The checkout action is pinned to a commit and discards checkout credentials after fetching history. CI retrieves fixed versions of actionlint and Gitleaks and verifies the extracted executable digests before use. The job runs the regression suite before checking the event SHA. Local checks use preinstalled tools and run offline.
 
-A pull request could change the verifier or `.gitleaks.toml` that checks it. The **Trusted secret scan** job therefore runs from the base branch through `pull_request_target`: it checks out the pull request’s merge commit as data and scans every reachable object with the base branch’s verifier in `--scan-only` mode and the base branch’s Gitleaks policy. It runs no code from the pull request, receives no secrets and has read-only contents access. Changes to the allowlist, the workflows and the verifier still require human review. The job takes effect once this workflow is on `main`.
+A pull request could change the verifier or `.gitleaks.toml` that checks it. The **Trusted secret scan** job therefore runs from the base branch through `pull_request_target`: it checks out the pull request’s merge commit as data and scans every reachable object with the base branch’s verifier in `--scan-only` mode and the base branch’s Gitleaks policy. Blob findings in this scan use object IDs and omit candidate filenames. Inspect flagged objects privately. It runs no code from the pull request, receives no secrets and has read-only contents access. Changes to the allowlist, the workflows and the verifier still require human review. The job takes effect once this workflow is on `main`.
 
 The hosted job verifies the publishable documentation and its instructions. Native compilation uses the licensed SDK on the operator’s machine. [Offline native check](local-sdk.md)
 
 ## Enable delivery in the destination repository
 
-Once the owner selects a repository, protect `main` with reviewed changes and require **Verify publication** and **Trusted secret scan**. Require code-owner or maintainer review for `.github/workflows/`, `.gitleaks.toml`, `.gitignore` and `tools/verify.py`. Protect `docs-v*` tags against updates and deletion, and restrict creation to release maintainers. Configure the `docs-release` environment with required reviewers, prevention of self-review where supported, and deployments restricted to `main`. In that environment set `HTS_DOCS_RELEASE_ENABLED` to `true` after the protections are in place. An unset value keeps delivery disabled.
+Before enabling delivery, protect `main` with reviewed changes and require **Verify publication** and **Trusted secret scan**. Require code-owner or maintainer review for `.github/workflows/`, `.gitleaks.toml`, `.gitignore` and `tools/verify.py`. Protect `docs-v*` tags against updates and deletion, and restrict creation to release maintainers. Configure the `docs-release` environment with required reviewers, prevention of self-review where supported, and deployments restricted to `main`. In that environment set `HTS_DOCS_RELEASE_ENABLED` to `true` after the protections are in place. An unset value keeps delivery disabled.
 
 ## Deliver an approved revision
 
@@ -46,6 +46,7 @@ Once the owner selects a repository, protect `main` with reviewed changes and re
 | Failure | Recovery |
 | --- | --- |
 | A path or credential fails verification | Remove the private item from the publication candidate and inspect every affected commit and message. Re-run both staged and commit checks. If a credential reached a remote, use the owner’s incident and rotation process. |
+| A Markdown link fails | Check the reported line and target against the staged or committed tree. Check spelling and case. |
 | Verification reports shallow history | Use a full local checkout. Hosted CI requests complete history. |
 | A tool checksum fails | Verify the release provenance and executable digest before changing a pin. Reuse the previously verified tools for local diagnosis. |
 | The tag is missing, annotated or points elsewhere | Check the dispatch SHA and tag type. If `main` advanced, review its new SHA and select a fresh version. Keep existing release tags immutable. |

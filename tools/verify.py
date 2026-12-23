@@ -20,6 +20,7 @@ FILES = {
     "docs/delivery.md",
     "docs/local-sdk.md",
     "tools/verify.py",
+    "tools/test_verify.py",
 }
 # Paths that older commits may contain after a reviewed rename or deletion. A retired
 # path must not reappear in the candidate; its historical blobs are still scanned.
@@ -130,7 +131,7 @@ def link_path(target):
     if target.startswith("<"):
         end = target.find(">")
         return target[1:end] if end > 0 else None
-    return target.split()[0]
+    return target.split()[0] if target else None
 
 
 def check_markdown(snapshot, doc):
@@ -157,7 +158,13 @@ def check_markdown(snapshot, doc):
                 block.append(line[min(indent, stripped):])
         else:
             for target in LINK.findall(CODE_SPAN.sub("", line)):
-                url = urlsplit(link_path(target) or "")
+                try:
+                    destination = link_path(target)
+                    if not destination:
+                        raise ValueError
+                    url = urlsplit(destination)
+                except ValueError:
+                    raise ReviewError(f"Invalid link at {name}:{number}.") from None
                 if url.scheme or url.netloc or not url.path:
                     continue
                 path = (doc.parent / unquote(url.path)).resolve()
@@ -198,7 +205,8 @@ def verify(staged, revision, temp, scan_only=False, gitleaks_config=None):
             record.write_bytes(git("cat-file", "commit", rev))
             labels[str(record)] = f"message or header of {where}"
         for name, oid in files.items():
-            blob_names.setdefault(oid, set()).add(name)
+            if not scan_only:
+                blob_names.setdefault(oid, set()).add(name)
             if index > 0 and oid in seen:
                 continue
             data = git("cat-file", "blob", oid)
@@ -208,7 +216,13 @@ def verify(staged, revision, temp, scan_only=False, gitleaks_config=None):
                 data.decode("utf-8")
             (objects / f"blob-{oid}.txt").write_bytes(data)
             seen.add(oid)
-            if index == 0:
+            # Scan untrusted trees by object ID. Never echo their paths or
+            # materialize them alongside the canary in a trusted review.
+            if scan_only:
+                labels[str(objects / f"blob-{oid}.txt")] = f"blob {oid[:12]}"
+                if index == 0 and not gitleaks_config and name == ".gitleaks.toml":
+                    (snapshot / ".gitleaks.toml").write_bytes(data)
+            elif index == 0:
                 path = snapshot / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
