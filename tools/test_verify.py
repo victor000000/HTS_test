@@ -14,7 +14,7 @@ class MarkdownTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             doc = root / "README.md"
-            for target in ("   ", "<missing", "missing.md", "../outside.md", "http://["):
+            for target in ("", "   ", "<missing", "%00", "missing.md", "../outside.md", "http://["):
                 with self.subTest(target=target):
                     doc.write_text(f"# Title\n[guide]({target})\n", encoding="utf-8")
                     with self.assertRaisesRegex(verify.ReviewError, "README.md:2"):

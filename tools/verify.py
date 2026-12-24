@@ -27,7 +27,7 @@ FILES = {
 RETIRED = set()
 HISTORICAL = FILES | RETIRED
 DIRECTORIES = {str(p) for name in HISTORICAL for p in Path(name).parents if p != Path(".")}
-LINK = re.compile(r"\[[^\]\n]*\]\(([^)\n]+)\)")
+LINK = re.compile(r"\[[^\]\n]*\]\(([^)\n]*)\)")
 CODE_SPAN = re.compile(r"(`+).+?\1")
 FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
 SHELLS = {"bash": "bash", "sh": "sh", "shell": "sh"}
@@ -163,11 +163,11 @@ def check_markdown(snapshot, doc):
                     if not destination:
                         raise ValueError
                     url = urlsplit(destination)
+                    if url.scheme or url.netloc or not url.path:
+                        continue
+                    path = (doc.parent / unquote(url.path)).resolve()
                 except ValueError:
                     raise ReviewError(f"Invalid link at {name}:{number}.") from None
-                if url.scheme or url.netloc or not url.path:
-                    continue
-                path = (doc.parent / unquote(url.path)).resolve()
                 if not path.is_relative_to(snapshot) or not path.is_file():
                     raise ReviewError(f"Invalid local file link at {name}:{number}.")
     if fence is not None:
