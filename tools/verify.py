@@ -19,6 +19,7 @@ FILES = {
     "README.md",
     "docs/delivery.md",
     "docs/local-sdk.md",
+    "docs/market-data.md",
     "tools/verify.py",
     "tools/test_verify.py",
 }

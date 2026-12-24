@@ -36,6 +36,17 @@ The hosted job verifies the publishable documentation and its instructions. Nati
 
 Before enabling delivery, protect `main` with reviewed changes and require **Verify publication** and **Trusted secret scan**. Require code-owner or maintainer review for `.github/workflows/`, `.gitleaks.toml`, `.gitignore` and `tools/verify.py`. Protect `docs-v*` tags against updates and deletion, and restrict creation to release maintainers. Configure the `docs-release` environment with required reviewers, prevention of self-review where supported, and deployments restricted to `main`. In that environment set `HTS_DOCS_RELEASE_ENABLED` to `true` after the protections are in place. An unset value keeps delivery disabled.
 
+## Version numbers
+
+The project version covers this documentation and its checks. It is separate from the SDK versions and from the version of the program filed with the broker. The current number is in the [project guide](../README.md).
+
+- **0.1.0** is the first numbered state, with the market-data page and the tested verifier.
+- Raise the last number for corrections that leave the meaning unchanged.
+- Raise the middle number for a new page, a new check or a changed statement about the API.
+- Use **1.0.0** for the first state after the broker has approved production access.
+
+Change the number in the same commit as the content. The delivery tag is `docs-v` followed by that number.
+
 ## Deliver an approved revision
 
 1. Record the full SHA that passed CI on `main`. Create a protected **lightweight** `docs-vX.Y.Z` tag at that exact commit in the chosen repository.

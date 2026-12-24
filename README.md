@@ -2,9 +2,12 @@
 
 This project documents how to prepare the private HTS C++ SDK for local use. The broker supplies the trading and market-data libraries, headers, sample application and operating manuals. Git tracks the project’s integration notes, publication verifier and GitHub workflows.
 
+Project version: **0.1.0**. [Version rule](docs/delivery.md)
+
 ## Use the project
 
 - **Configure a local SDK.** Identify the SDK release and platform, match the broker’s test configuration to the correct API fields, and compile the supplied Linux sample offline. [Local SDK guide](docs/local-sdk.md)
+- **See what market data the API delivers.** Quotes, depth, fields, exchanges, access needs and the open questions about storing the data. [Market data](docs/market-data.md)
 - **Review a documentation change.** Check the exact files and Git history that would reach a reader. [Verification and delivery](docs/delivery.md)
 
 ## Verify a checkout
